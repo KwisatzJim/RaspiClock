@@ -7,3 +7,12 @@
 latitude = 30.27
 longitude = -97.74
 timezone = "America/Chicago"
+
+# Uncomment this section to enable scheduled backlight dimming.
+# Times use the Raspberry Pi's local timezone and are written as HH:MM.
+# [brightness]
+# device = "panel_backlight@1"
+# day_start = "07:00"
+# night_start = "22:00"
+# day_percent = 50
+# night_percent = 15

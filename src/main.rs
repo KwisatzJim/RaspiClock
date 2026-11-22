@@ -1,13 +1,31 @@
 use chrono::Local;
+use iced::touch;
 use iced::widget::text;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+mod brightness;
 
 #[derive(Clone, serde::Deserialize)]
 struct Config {
     latitude: f64,
     longitude: f64,
     timezone: String,
+    brightness: Option<toml::Value>,
+}
+
+impl Config {
+    fn brightness_schedule(&self) -> Result<Option<brightness::Schedule>, String> {
+        let Some(value) = &self.brightness else {
+            return Ok(None);
+        };
+        let schedule: brightness::Schedule = value
+            .clone()
+            .try_into()
+            .map_err(|error: toml::de::Error| error.to_string())?;
+        schedule.validate()?;
+        Ok(Some(schedule))
+    }
 }
 
 fn parse_config(contents: &str) -> Result<Config, String> {
@@ -74,6 +92,8 @@ struct DailyWeather {
 }
 
 struct RaspiClock {
+    brightness: Option<brightness::Controller>,
+    brightness_touch: Option<(touch::Finger, iced::Point)>,
     weather: Option<CurrentWeather>,
     weather_updated_at: Option<chrono::DateTime<chrono::Local>>,
     weather_updated_instant: Option<Instant>,
@@ -111,9 +131,25 @@ fn boot() -> (RaspiClock, iced::Task<Message>) {
         }
     };
     let weather = None;
+    let brightness = config
+        .as_ref()
+        .and_then(|config| match config.brightness_schedule() {
+            Ok(schedule) => schedule,
+            Err(error) => {
+                eprintln!("Brightness disabled: {error}");
+                None
+            }
+        })
+        .map(|schedule| {
+            let mut controller = brightness::Controller::new(schedule);
+            controller.update(&Local::now());
+            controller
+        });
 
     (
         RaspiClock {
+            brightness,
+            brightness_touch: None,
             weather,
             weather_updated_at: None,
             weather_updated_instant: None,
@@ -144,6 +180,7 @@ fn boot() -> (RaspiClock, iced::Task<Message>) {
 #[derive(Debug, Clone)]
 enum Message {
     Tick,
+    BrightnessTouch(touch::Event),
     RefreshWeather,
     ShiftDisplay,
     WindowResized(f32, f32),
@@ -155,8 +192,19 @@ enum Message {
 fn update(state: &mut RaspiClock, message: Message) -> iced::Task<Message> {
     match message {
         Message::Tick => {
+            if let Some(controller) = &mut state.brightness {
+                controller.update(&Local::now());
+            }
             if Instant::now() >= state.next_weather {
                 return update(state, Message::RefreshWeather);
+            }
+        }
+        Message::BrightnessTouch(event) => {
+            if let Some(controller) = &mut state.brightness
+                && let Some(position) = tap_position(&mut state.brightness_touch, event)
+                && (0.0..state.window_width).contains(&position.x)
+            {
+                controller.adjust(&Local::now(), position.x >= state.window_width / 2.0);
             }
         }
         Message::RefreshSystem => {
@@ -500,7 +548,31 @@ fn view(state: &RaspiClock) -> iced::Element<'_, Message> {
     .into()
 }
 
-fn subscription(_state: &RaspiClock) -> iced::Subscription<Message> {
+fn tap_position(
+    touch_start: &mut Option<(touch::Finger, iced::Point)>,
+    event: touch::Event,
+) -> Option<iced::Point> {
+    const MAX_TAP_MOVEMENT: f32 = 12.0;
+    use touch::Event::*;
+
+    match (*touch_start, event) {
+        (None, FingerPressed { id, position }) => *touch_start = Some((id, position)),
+        (Some((finger, start)), FingerMoved { id, position })
+            if finger == id && start.distance(position) > MAX_TAP_MOVEMENT =>
+        {
+            *touch_start = None;
+        }
+        (Some((finger, _)), FingerLost { id, .. }) if finger == id => *touch_start = None,
+        (Some((finger, start)), FingerLifted { id, position }) if finger == id => {
+            *touch_start = None;
+            return (start.distance(position) <= MAX_TAP_MOVEMENT).then_some(position);
+        }
+        _ => {}
+    }
+    None
+}
+
+fn subscription(state: &RaspiClock) -> iced::Subscription<Message> {
     let clock = iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick);
 
     let system = iced::time::every(Duration::from_secs(30)).map(|_| Message::RefreshSystem);
@@ -510,7 +582,16 @@ fn subscription(_state: &RaspiClock) -> iced::Subscription<Message> {
     let window_resize = iced::window::resize_events()
         .map(|(_id, size)| Message::WindowResized(size.width, size.height));
 
-    iced::Subscription::batch([clock, system, burn_in, window_resize])
+    let brightness_touch = if state.brightness.is_some() {
+        iced::event::listen_with(|event, _, _| match event {
+            iced::Event::Touch(event) => Some(Message::BrightnessTouch(event)),
+            _ => None,
+        })
+    } else {
+        iced::Subscription::none()
+    };
+
+    iced::Subscription::batch([clock, system, burn_in, window_resize, brightness_touch])
 }
 
 fn cpu_temperature() -> Option<f32> {
@@ -770,6 +851,27 @@ mod tests {
             "invalid TOML".into(),
         ] {
             assert!(parse_config(&invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn invalid_brightness_settings_preserve_weather_configuration() {
+        let location = "latitude = 30.27\nlongitude = -97.74\ntimezone = 'America/Chicago'\n";
+        assert!(
+            parse_config(location)
+                .unwrap()
+                .brightness_schedule()
+                .unwrap()
+                .is_none()
+        );
+        let schedule = "[brightness]\ndevice = 'panel_backlight@1'\nday_start = '07:00'\nnight_start = '22:00'\nday_percent = 50\nnight_percent = 15";
+        let config = parse_config(&format!("{location}{schedule}")).unwrap();
+        assert!(config.brightness_schedule().unwrap().is_some());
+
+        for brightness in ["brightness = false".into(), schedule.replace("15", "0")] {
+            let config = parse_config(&format!("{location}{brightness}")).unwrap();
+            assert_eq!(config.timezone, "America/Chicago");
+            assert!(config.brightness_schedule().is_err());
         }
     }
 

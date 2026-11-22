@@ -79,6 +79,35 @@ Weather refreshes every 15 minutes. Failed requests retain the last successful r
 
 System temperature and default routes are sampled in the background every 30 seconds. “Connected” means a default route exists; it does not prove internet access. Weather-service status reflects the last weather request. The `ip` command (`iproute2`) is required for route detection.
 
+### Scheduled backlight dimming
+
+Add this section to `config.toml` and restart RaspiClock to enable dimming:
+
+```toml
+[brightness]
+device = "panel_backlight@1"
+day_start = "07:00"
+night_start = "22:00"
+day_percent = 50
+night_percent = 15
+```
+
+This example uses 50% from 07:00 until 22:00 and 15% overnight. Times use the Pi's operating-system timezone, the same as the dashboard clock. Enter times in 24-hour `HH:MM` format and levels from 1 to 100, with the nighttime level at or below the daytime level. Percentages are rounded to the panel's supported brightness steps, with a minimum of one step.
+
+During a daylight saving time change, a repeated time triggers on its first occurrence and a skipped time triggers at the first valid minute after the jump. Invalid brightness settings disable brightness controls, log an error to stderr, and allow weather updates to continue.
+
+Use `ls /sys/class/backlight` to find the device name. The user running RaspiClock needs write access to `/sys/class/backlight/<device>/brightness`. If the backlight is unavailable or a write fails, the dashboard keeps running and RaspiClock logs the error and retries after one minute.
+
+With scheduled dimming enabled, tap the left half of the touchscreen to lower brightness by one hardware step or the right half to raise it by one step. Touch adjustments keep the backlight at least one step above off. The next scheduled transition or app restart restores the scheduled level.
+
+If taps on one side of a Raspberry Pi Touch Display 2 change brightness in both directions, check that the Goodix touchscreen is calibrated for Cage's rotation. For the default `DSI-1` transform of `90`, create `/etc/udev/rules.d/99-raspiclock-goodix.rules` as root:
+
+```udev
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="10-005d Goodix Capacitive TouchScreen", ENV{LIBINPUT_CALIBRATION_MATRIX}="0 -1 1 1 0 0"
+```
+
+Use `/proc/bus/input/devices` to check the Goodix device name and adjust the rule if the I²C bus prefix differs. Apply this matrix only for the 90° setup when touch coordinates need correction. Reboot to load the rule and restart Cage, then test both corners on each side.
+
 ## Building
 
 RaspiClock requires a working Rust toolchain.
