@@ -15,16 +15,31 @@ struct Config {
 }
 
 impl Config {
-    fn brightness_schedule(&self) -> Result<Option<brightness::Schedule>, String> {
+    fn brightness_controller(&self) -> Result<Option<brightness::Controller>, String> {
         let Some(value) = &self.brightness else {
             return Ok(None);
         };
-        let schedule: brightness::Schedule = value
+
+        #[derive(serde::Deserialize)]
+        struct Backlight {
+            device: String,
+        }
+
+        let backlight: Backlight = value
             .clone()
             .try_into()
             .map_err(|error: toml::de::Error| error.to_string())?;
-        schedule.validate()?;
-        Ok(Some(schedule))
+        let schedule = if value.as_table().is_some_and(|table| table.len() == 1) {
+            None
+        } else {
+            let schedule: brightness::Schedule = value
+                .clone()
+                .try_into()
+                .map_err(|error: toml::de::Error| error.to_string())?;
+            schedule.validate()?;
+            Some(schedule)
+        };
+        brightness::Controller::new(&backlight.device, schedule).map(Some)
     }
 }
 
@@ -133,15 +148,14 @@ fn boot() -> (RaspiClock, iced::Task<Message>) {
     let weather = None;
     let brightness = config
         .as_ref()
-        .and_then(|config| match config.brightness_schedule() {
-            Ok(schedule) => schedule,
+        .and_then(|config| match config.brightness_controller() {
+            Ok(controller) => controller,
             Err(error) => {
                 eprintln!("Brightness disabled: {error}");
                 None
             }
         })
-        .map(|schedule| {
-            let mut controller = brightness::Controller::new(schedule);
+        .map(|mut controller| {
             controller.update(&Local::now());
             controller
         });
@@ -860,19 +874,32 @@ mod tests {
         assert!(
             parse_config(location)
                 .unwrap()
-                .brightness_schedule()
+                .brightness_controller()
                 .unwrap()
                 .is_none()
         );
         let schedule = "[brightness]\ndevice = 'panel_backlight@1'\nday_start = '07:00'\nnight_start = '22:00'\nday_percent = 50\nnight_percent = 15";
         let config = parse_config(&format!("{location}{schedule}")).unwrap();
-        assert!(config.brightness_schedule().unwrap().is_some());
+        assert!(config.brightness_controller().unwrap().is_some());
 
         for brightness in ["brightness = false".into(), schedule.replace("15", "0")] {
             let config = parse_config(&format!("{location}{brightness}")).unwrap();
             assert_eq!(config.timezone, "America/Chicago");
-            assert!(config.brightness_schedule().is_err());
+            assert!(config.brightness_controller().is_err());
         }
+    }
+
+    #[test]
+    fn manual_brightness_only_requires_a_backlight_device() {
+        let config = parse_config(
+            "latitude = 30.27
+longitude = -97.74
+timezone = 'America/Chicago'
+[brightness]
+device = 'panel_backlight@1'",
+        )
+        .unwrap();
+        assert!(config.brightness_controller().unwrap().is_some());
     }
 
     #[test]

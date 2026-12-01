@@ -96,9 +96,16 @@ This example uses 50% from 07:00 until 22:00 and 15% overnight. Times use the Pi
 
 During a daylight saving time change, a repeated time triggers on its first occurrence and a skipped time triggers at the first valid minute after the jump. Invalid brightness settings disable brightness controls, log an error to stderr, and allow weather updates to continue.
 
-Use `ls /sys/class/backlight` to find the device name. The user running RaspiClock needs write access to `/sys/class/backlight/<device>/brightness`. If the backlight is unavailable or a write fails, the dashboard keeps running and RaspiClock logs the error and retries after one minute.
+Use `ls /sys/class/backlight` to find the device name. The user running RaspiClock needs write access to `/sys/class/backlight/<device>/brightness`. If the backlight is unavailable or a write fails, the dashboard keeps running and RaspiClock logs the error. Scheduled changes retry after one minute.
 
-With scheduled dimming enabled, tap the left half of the touchscreen to lower brightness by one hardware step or the right half to raise it by one step. Touch adjustments keep the backlight at least one step above off. The next scheduled transition or app restart restores the scheduled level.
+With a backlight device configured, tap the left half of the touchscreen to lower brightness by one hardware step or the right half to raise it by one step. Touch adjustments keep the backlight at least one step above off. When automatic dimming is enabled, the next scheduled transition or app restart restores the scheduled level.
+
+For touchscreen control only, add this section to `config.toml` and restart RaspiClock. Use your panel’s device name.
+
+```toml
+[brightness]
+device = "panel_backlight@1"
+```
 
 If taps on one side of a Raspberry Pi Touch Display 2 change brightness in both directions, check that the Goodix touchscreen is calibrated for Cage's rotation. For the default `DSI-1` transform of `90`, create `/etc/udev/rules.d/99-raspiclock-goodix.rules` as root:
 

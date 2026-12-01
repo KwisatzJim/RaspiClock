@@ -9,6 +9,7 @@ longitude = -97.74
 timezone = "America/Chicago"
 
 # Uncomment this section to enable scheduled backlight dimming.
+# Uncomment only the [brightness] header and device line for touchscreen control.
 # Times use the Raspberry Pi's local timezone and are written as HH:MM.
 # [brightness]
 # device = "panel_backlight@1"

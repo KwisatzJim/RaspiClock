@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, serde::Deserialize)]
 pub(crate) struct Schedule {
-    device: String,
     #[serde(deserialize_with = "parse_start_time")]
     day_start: NaiveTime,
     #[serde(deserialize_with = "parse_start_time")]
@@ -24,12 +23,6 @@ fn parse_start_time<'de, D: serde::Deserializer<'de>>(
 
 impl Schedule {
     pub(crate) fn validate(&self) -> Result<(), String> {
-        if !matches!(
-            Path::new(&self.device).components().next(),
-            Some(Component::Normal(name)) if name == self.device.as_str()
-        ) {
-            return Err("Brightness device must be a name from /sys/class/backlight".into());
-        }
         if self.day_start == self.night_start {
             return Err("Brightness day_start and night_start must differ".into());
         }
@@ -91,24 +84,34 @@ fn boundary_instant<Tz: TimeZone>(
 }
 
 pub(crate) struct Controller {
-    schedule: Schedule,
+    schedule: Option<Schedule>,
     device: PathBuf,
     applied_period: Option<DateTime<Utc>>,
     retry_at: Instant,
 }
 
 impl Controller {
-    pub(crate) fn new(schedule: Schedule) -> Self {
-        Self {
-            device: Path::new("/sys/class/backlight").join(&schedule.device),
+    pub(crate) fn new(device: &str, schedule: Option<Schedule>) -> Result<Self, String> {
+        if !matches!(
+            Path::new(device).components().next(),
+            Some(Component::Normal(name)) if name == device
+        ) {
+            return Err("Brightness device must be a name from /sys/class/backlight".into());
+        }
+        Ok(Self {
+            device: Path::new("/sys/class/backlight").join(device),
             schedule,
             applied_period: None,
             retry_at: Instant::now(),
-        }
+        })
     }
 
     pub(crate) fn update(&mut self, now: &DateTime<impl TimeZone>) {
-        let Some((period, percent)) = self.schedule.period_at(now) else {
+        let Some((period, percent)) = self
+            .schedule
+            .as_ref()
+            .and_then(|schedule| schedule.period_at(now))
+        else {
             return;
         };
         if self.applied_period == Some(period) || Instant::now() < self.retry_at {
@@ -138,7 +141,13 @@ impl Controller {
             self.write_level(next)
         })();
         match result {
-            Ok(()) => self.applied_period = self.schedule.period_at(now).map(|(period, _)| period),
+            Ok(()) => {
+                self.applied_period = self
+                    .schedule
+                    .as_ref()
+                    .and_then(|schedule| schedule.period_at(now))
+                    .map(|(period, _)| period)
+            }
             Err(error) => {
                 eprintln!(
                     "Could not adjust backlight {}: {error}",
@@ -185,7 +194,6 @@ mod tests {
     fn schedule_switches_at_boundaries_and_wraps_at_midnight() {
         let mut schedule: Schedule = toml::from_str(
             r#"
-            device = "panel_backlight@1"
             day_start = "07:00"
             night_start = "22:00"
             day_percent = 50
@@ -231,7 +239,6 @@ mod tests {
     #[test]
     fn daylight_saving_boundaries_fire_once_at_the_resolved_instant() {
         let mut schedule = Schedule {
-            device: "test".into(),
             day_start: "01:30:00".parse().unwrap(),
             night_start: "22:00:00".parse().unwrap(),
             day_percent: 50,
@@ -263,13 +270,16 @@ mod tests {
             std::env::temp_dir().join(format!("raspiclock-backlight-{}", std::process::id()));
         std::fs::create_dir(&device).unwrap();
         std::fs::write(device.join("max_brightness"), "3").unwrap();
-        let mut controller = Controller::new(Schedule {
-            device: "test".into(),
-            day_start: "07:00:00".parse().unwrap(),
-            night_start: "22:00:00".parse().unwrap(),
-            day_percent: 50,
-            night_percent: 50,
-        });
+        let mut controller = Controller::new(
+            "test",
+            Some(Schedule {
+                day_start: "07:00:00".parse().unwrap(),
+                night_start: "22:00:00".parse().unwrap(),
+                day_percent: 50,
+                night_percent: 50,
+            }),
+        )
+        .unwrap();
         controller.device = device.clone();
         let night = "2026-11-22T22:00:00Z".parse::<DateTime<Utc>>().unwrap();
         let midnight = "2026-11-23T00:00:00Z".parse::<DateTime<Utc>>().unwrap();
@@ -286,6 +296,16 @@ mod tests {
         assert_eq!(controller.read_level("brightness").unwrap(), 3);
         controller.adjust(&morning, true);
         assert_eq!(controller.read_level("brightness").unwrap(), 3);
+
+        let mut manual = Controller::new("test", None).unwrap();
+        manual.device = device.clone();
+        manual.update(&night);
+        assert_eq!(manual.read_level("brightness").unwrap(), 3);
+        manual.adjust(&night, false);
+        manual.update(&morning);
+        assert_eq!(manual.read_level("brightness").unwrap(), 2);
+        manual.adjust(&morning, true);
+        assert_eq!(manual.read_level("brightness").unwrap(), 3);
 
         std::fs::remove_dir_all(device).unwrap();
     }
