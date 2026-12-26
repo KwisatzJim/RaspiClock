@@ -1,4 +1,13 @@
-/target
-*.swp
+# Rust build output
+/target/
+
+# Local configuration and project notes
 /config.toml
+/AGENTS.md
+/ROADMAP.md
+
+# Python test caches and editor files
 __pycache__/
+*.py[cod]
+*.swp
+.DS_Store
