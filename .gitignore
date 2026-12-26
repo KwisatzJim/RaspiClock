@@ -11,3 +11,6 @@ __pycache__/
 *.py[cod]
 *.swp
 .DS_Store
+
+# Checkout-specific cross-compilation defaults
+/.cargo/config.toml

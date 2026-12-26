@@ -126,7 +126,7 @@ git clone https://github.com/KwisatzJim/RaspiClock.git
 cd RaspiClock
 ```
 
-Build the application:
+For a native build on the target system:
 
 ```bash
 cargo build --release
@@ -138,7 +138,7 @@ The compiled executable will be located at:
 target/release/raspiclock
 ```
 
-### Cross-compile on macOS for a 64-bit Raspberry Pi
+### Make Raspberry Pi the default target on macOS
 
 These scripts update an existing Raspberry Pi installation. In the local Git
 checkout, replace the example SSH alias and hostname below with your SSH
@@ -151,21 +151,39 @@ rustup target add aarch64-unknown-linux-gnu
 brew install zig cargo-zigbuild cmake
 git config --local raspiclock.sshTarget clock-pi
 git config --local raspiclock.hostname raspberrypi
+./scripts/setup-pi.sh
 ```
 
-From the project root on the Mac, build, run the compiled tests on the Pi,
-and check the application binary without starting a second dashboard:
+The setup script creates an ignored `.cargo/config.toml` in this checkout.
+It refuses to overwrite an existing Cargo configuration. Other projects,
+fresh clones and GitHub Actions keep their normal targets. To undo the
+setup, move the generated file outside this checkout.
+
+Run these commands from the project root. A plain `cargo build` now creates
+an ARM64 Linux debug executable. Use a release build for deployment:
 
 ```bash
-./scripts/build-pi.sh &&
-./scripts/build-pi.sh --test &&
+cargo build --release --locked &&
+cargo test --locked &&
 ./scripts/deploy-pi.sh --check
 ```
 
-The build uses Cargo.lock and targets Linux ARM64 with glibc 2.36. The binary
-is `target/aarch64-unknown-linux-gnu/release/raspiclock`. The Pi needs SSH key
-access, Python 3.11 or newer and its usual runtime libraries. It needs no
-compiler or source checkout. The test and check steps use temporary files.
+The Mac compiles everything, targeting Linux ARM64 with glibc 2.36. The
+release executable is `target/aarch64-unknown-linux-gnu/release/raspiclock`.
+The original `./scripts/build-pi.sh` and `./scripts/build-pi.sh --test`
+commands remain available for explicit release builds and tests.
+
+**Running tests connects to the Pi over SSH.** Cargo uploads a temporary
+unit test executable, checks its SHA-256 digest, runs it and removes it.
+The Pi needs SSH key access, Python 3.11 or newer and its usual runtime
+libraries. No compiler or source checkout is required there. The runner
+rejects `cargo run` to avoid starting another dashboard. The deployment
+check validates the release binary without installing it.
+
+For an offline compile check, use `cargo test --locked --no-run`. To run
+native Mac tests explicitly, use `cargo test --locked --target host-tuple`.
+Native builds may still report a future compatibility warning for the
+Apple graphics dependency `block`.
 
 To install the last successful build, run the following on the Mac:
 
@@ -305,6 +323,10 @@ pkill -x cage
 Remove the stop file and log in again on `tty1` to resume. With this supervised setup, `pkill cage` alone causes a restart. Disable Console Autologin or remove the Fish block to disable automatic startup permanently.
 
 ## Development checks
+
+Run the following checks on Linux. On a configured Mac the Cargo commands
+target the Pi. The Python launcher tests use Linux shell utilities and run
+in the Linux CI job.
 
 ```bash
 cargo fmt --check
