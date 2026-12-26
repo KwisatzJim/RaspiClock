@@ -138,6 +138,51 @@ The compiled executable will be located at:
 target/release/raspiclock
 ```
 
+### Cross-compile on macOS for a 64-bit Raspberry Pi
+
+These scripts update an existing Raspberry Pi installation. In the local Git
+checkout, replace the example SSH alias and hostname below with your SSH
+alias and the exact output of `hostname` on the Pi. Git keeps these values in
+this checkout only. Repeat this setup for each new clone.
+The Mac needs stable Rust, Homebrew, CMake and Python 3. Set up once on the Mac:
+
+```bash
+rustup target add aarch64-unknown-linux-gnu
+brew install zig cargo-zigbuild cmake
+git config --local raspiclock.sshTarget clock-pi
+git config --local raspiclock.hostname raspberrypi
+```
+
+From the project root on the Mac, build, run the compiled tests on the Pi,
+and check the application binary without starting a second dashboard:
+
+```bash
+./scripts/build-pi.sh &&
+./scripts/build-pi.sh --test &&
+./scripts/deploy-pi.sh --check
+```
+
+The build uses Cargo.lock and targets Linux ARM64 with glibc 2.36. The binary
+is `target/aarch64-unknown-linux-gnu/release/raspiclock`. The Pi needs SSH key
+access, Python 3.11 or newer and its usual runtime libraries. It needs no
+compiler or source checkout. The test and check steps use temporary files.
+
+To install the last successful build, run the following on the Mac:
+
+```bash
+./scripts/deploy-pi.sh --install
+```
+
+The installer verifies the transfer checksum, architecture and dynamic
+libraries before swapping the executable at
+`~/RaspiClock/target/release/raspiclock`. It keeps the previous
+executable as `raspiclock.previous`. The launcher and configuration stay in
+place. The running clock continues until the next launch. Reboot the Pi
+when convenient to activate the update, then verify the screen and touch
+controls. To restore the previous executable, run
+`./scripts/deploy-pi.sh --rollback` on the Mac and relaunch the clock.
+Rollback is available after the first installation of a different build.
+
 ## Running
 
 RaspiClock is designed to run full-screen using the Cage Wayland kiosk compositor.
@@ -197,11 +242,11 @@ Add the following inside the `if status is-interactive` block in:
 
 ```fish
 if test (tty) = /dev/tty1
-    /home/jim/RaspiClock/launch-raspiclock.sh
+    ~/RaspiClock/launch-raspiclock.sh
 end
 ```
 
-Replace `/home/jim/RaspiClock` with the location where you cloned RaspiClock.
+Replace `~/RaspiClock` with the location where you cloned RaspiClock.
 
 The `tty` check restricts automatic launch to the physical `tty1` session. SSH sessions will not launch another copy.
 
@@ -245,7 +290,7 @@ For automatic recovery, replace the single launcher invocation in the Fish block
 
 ```fish
 while not test -e ~/.config/raspiclock/stop
-    /home/jim/RaspiClock/launch-raspiclock.sh >> ~/.config/raspiclock/raspiclock.log 2>&1
+    ~/RaspiClock/launch-raspiclock.sh >> ~/.config/raspiclock/raspiclock.log 2>&1
     sleep 5
 end
 ```
